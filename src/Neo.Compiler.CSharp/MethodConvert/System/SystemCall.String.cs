@@ -1307,6 +1307,12 @@ internal partial class MethodConvert
     /// </remarks>
     private static void ConvertToUpper(MethodConvert methodConvert, bool preserveInput = false)
     {
+        string variant = Environment.GetEnvironmentVariable("NEO_TOUPPER_VARIANT") ?? "orig";
+        if (variant != "orig")
+        {
+            ConvertToUpperVariant(methodConvert, preserveInput, variant);
+            return;
+        }
         byte strSlot = methodConvert.AddAnonymousVariable();
         var loopStart = new JumpTarget();
         var loopEnd = new JumpTarget();
@@ -1358,6 +1364,104 @@ internal partial class MethodConvert
         methodConvert.Drop();                                      // Drop index
         methodConvert.ChangeType(StackItemType.ByteString);        // Convert to ByteString
         methodConvert.RemoveAnonymousVariable(strSlot);
+    }
+
+    private static void ConvertToUpperVariant(MethodConvert methodConvert, bool preserveInput, string variant)
+    {
+        using var tempScope = methodConvert.PreserveAnonymousVariables();
+        byte sizeSlot = methodConvert.AddAnonymousVariable();
+        byte indexSlot = methodConvert.AddAnonymousVariable();
+        byte bufSlot = variant == "D" ? methodConvert.AddAnonymousVariable() : (byte)0;
+        var loopStart = new JumpTarget();
+        var loopEnd = new JumpTarget();
+        var skipTarget = new JumpTarget();
+
+        if (preserveInput)
+            methodConvert.Dup();
+        methodConvert.Dup();
+        methodConvert.Size();
+        methodConvert.Dup();
+        methodConvert.StLoc(sizeSlot);
+        methodConvert.Left(null);
+        if (variant == "D")
+        {
+            methodConvert.StLoc(bufSlot);
+            methodConvert.Push0();                                 // [index]
+            loopStart.Instruction = methodConvert.Dup();           // [index, index]
+            methodConvert.LdLoc(sizeSlot);
+            methodConvert.JumpIfGreaterOrEqual(loopEnd);           // [index]
+            methodConvert.LdLoc(bufSlot);
+            methodConvert.Over();                                  // [index, buf, index]
+            methodConvert.PickItem();                              // [index, byte]
+            methodConvert.Dup();
+            methodConvert.Within('a', 'z');                        // [index, byte, isLower]
+            methodConvert.JumpIfNot(skipTarget);                   // [index, byte]
+            methodConvert.Push(32);
+            methodConvert.Sub();                                   // [index, upper]
+            methodConvert.Over();                                  // [index, upper, index]
+            methodConvert.LdLoc(bufSlot);                          // [index, upper, index, buf]
+            methodConvert.Swap();                                  // [index, upper, buf, index]
+            methodConvert.Rot();                                   // [index, buf, index, upper]
+            methodConvert.SetItem();                               // [index]
+            var next = new JumpTarget();
+            methodConvert.JumpAlways(next);
+            skipTarget.Instruction = methodConvert.Drop();         // [index]
+            next.Instruction = methodConvert.Inc();                // [index + 1]
+            methodConvert.JumpAlways(loopStart);
+            loopEnd.Instruction = methodConvert.Drop();            // []
+            methodConvert.LdLoc(bufSlot);
+            methodConvert.ChangeType(StackItemType.ByteString);
+            return;
+        }
+
+        methodConvert.Push0();
+        methodConvert.StLoc(indexSlot);                            // [buf]
+
+        loopStart.Instruction = methodConvert.LdLoc(indexSlot);
+        methodConvert.LdLoc(sizeSlot);
+        methodConvert.JumpIfGreaterOrEqual(loopEnd);               // [buf]
+        if (variant == "A")
+        {
+            methodConvert.Dup();
+            methodConvert.LdLoc(indexSlot);
+            methodConvert.PickItem();                              // [buf, byte]
+            methodConvert.Within('a', 'z');                        // [buf, isLower]
+            methodConvert.JumpIfNot(skipTarget);                   // [buf]
+            methodConvert.Dup();
+            methodConvert.Dup();
+            methodConvert.LdLoc(indexSlot);
+            methodConvert.PickItem();                              // [buf, buf, byte]
+            methodConvert.Push(32);
+            methodConvert.Sub();                                   // [buf, buf, upper]
+            methodConvert.LdLoc(indexSlot);
+            methodConvert.Swap();                                  // [buf, buf, index, upper]
+            methodConvert.SetItem();                               // [buf]
+            skipTarget.Instruction = methodConvert.LdLoc(indexSlot);
+        }
+        else
+        {
+            methodConvert.Dup();
+            methodConvert.LdLoc(indexSlot);                        // [buf, buf, index]
+            methodConvert.Over();
+            methodConvert.Over();                                  // [buf, buf, index, buf, index]
+            methodConvert.PickItem();                              // [buf, buf, index, byte]
+            methodConvert.Dup();
+            methodConvert.Within('a', 'z');                        // [buf, buf, index, byte, isLower]
+            methodConvert.JumpIfNot(skipTarget);                   // [buf, buf, index, byte]
+            methodConvert.Push(32);
+            methodConvert.Sub();                                   // [buf, buf, index, upper]
+            methodConvert.SetItem();                               // [buf]
+            var next = new JumpTarget();
+            methodConvert.JumpAlways(next);
+            skipTarget.Instruction = methodConvert.Drop();
+            methodConvert.Drop();
+            methodConvert.Drop();                                  // [buf]
+            next.Instruction = methodConvert.LdLoc(indexSlot);
+        }
+        methodConvert.Inc();
+        methodConvert.StLoc(indexSlot);
+        methodConvert.JumpAlways(loopStart);
+        loopEnd.Instruction = methodConvert.ChangeType(StackItemType.ByteString);
     }
 
     private static void AppendCurrentStringByte(MethodConvert methodConvert, byte strSlot)
